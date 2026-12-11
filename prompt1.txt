@@ -1,0 +1,129 @@
+Write a Python 3 script that does the following.
+Put ALL configurable values as GLOBAL VARIABLES at the very top of the script, in one clearly marked "CONFIGURATION" section, each with a comment explaining what it is and how to change it. Add helpful comments throughout the code.
+
+==================================================
+CONFIGURATION (global variables at the top)
+==================================================
+- STORE_ID_COLUMN = "Store ID"      # Excel column with store IDs
+- BRAND_COLUMN = "Brand"            # Excel column with brand names
+- BRAND_PARTNER_IDS = {             # Brand name -> partner ID. Add, remove or change brands/values here only.
+      "Lays": "123",
+      "Parle-G": "456",
+      "Samsung": "789",
+      "iPhone": "101112",
+  }
+  Each brand has exactly ONE value (a single number, possibly large, no commas). Store values as strings so big numbers are never changed.
+- BATCH_SIZE = 1000                 # How many store IDs are sent in one curl call
+- ID_SEPARATOR = ","                # How multiple IDs are joined inside "sourceIds"
+- MAX_PARALLEL_REQUESTS = 5         # How many batch calls run at the same time
+- NAME_SEPARATOR = "#"              # Separator inside businessUnit.name between brand and store ID
+- TIMEZONE = "UTC"
+- REQUEST_TIMEOUT = 60, MAX_RETRIES = 3
+
+==================================================
+PART 1: READ THE INPUT FILE
+==================================================
+1. The input file name is NOT fixed. Automatically pick up whatever .xlsx file is in the same folder as the script. Ignore temporary Excel lock files (names starting with "~$"). If there is more than one .xlsx file, use the most recently modified one and print its name. If there is none, print a clear error and stop.
+2. Use only the STORE_ID_COLUMN and BRAND_COLUMN columns. Match column names case-insensitively and ignore extra spaces. Read values as strings and strip whitespace (no float conversion). Skip completely empty rows.
+3. Brand matching: compare the row's brand with the keys of BRAND_PARTNER_IDS case-insensitively, ignoring extra spaces.
+4. Before any API call, mark these rows FAIL right away (they are not sent to the API):
+   - "Store ID is empty in input file"
+   - "Brand is empty in input file"
+   - "Brand '<brand>' not found in BRAND_PARTNER_IDS"
+5. The file may have 100,000+ rows, so process it efficiently.
+
+==================================================
+PART 2: BATCH GET CALLS
+==================================================
+6. Group the valid rows by brand. For each brand, split its store IDs into batches of BATCH_SIZE.
+7. For each batch, use the GET curl command below:
+   - Replace the value of "sourceIds" with all store IDs of the batch joined by ID_SEPARATOR.
+   - Replace the value of "partnerIds" with that brand's value from BRAND_PARTNER_IDS.
+   - Do not change anything else (URL, headers, auth stay exactly as given).
+   Convert the curl into Python using the "requests" library, with proper URL encoding.
+
+   STORE GET CURL:
+   <PASTE YOUR STORE GET CURL COMMAND HERE>
+
+8. Run batches in parallel using a thread pool with MAX_PARALLEL_REQUESTS workers. Use one requests.Session, REQUEST_TIMEOUT, and retry up to MAX_RETRIES times on network errors or 5xx responses.
+9. If a whole batch fails (HTTP error, request error or invalid JSON), mark every row in that batch FAIL with:
+   - "API error: HTTP <status code>" / "Request failed: <error message>" / "Invalid JSON response"
+10. Print a short progress line per finished batch only (e.g. "Batch 12/100 done"), not per row.
+
+==================================================
+PART 3: MATCH RESULTS BACK AND CHECK activeDateOp
+==================================================
+11. The response is a JSON object with an array "businessUnitDetails" (b small, U and D capital, no spaces), containing one object per store. To find which store each object belongs to:
+   - Inside each businessUnitDetails object there is an object "businessUnit".
+   - Inside "businessUnit" there is a string property "name" (all lowercase).
+   - Its format is "<Brand name> #<Store ID>", for example "Lays #12345".
+   - Split the name on the LAST NAME_SEPARATOR ("#"): the part after it (trimmed) is the store ID, the part before it (trimmed) is the brand.
+   - Match this store ID with the row's store ID as trimmed strings; if both are numeric, also treat them as equal when their integer values are equal (e.g. "0123" and "123").
+   - If businessUnit or name is missing, or the name has no "#", skip that object and print a warning with the object's position in the array.
+   - If a store ID from the batch has no matching object: FAIL, "Store not found in batch response".
+12. For each matched object, find "facilityDetails" (array of objects) in the businessUnitDetails object; if it is not there, look for it inside "businessUnit". Then navigate, always taking the FIRST object of each array:
+     "facilityDetails" -> first object
+       -> "accessPoints" -> first object
+         -> "activeDateOp" (timestamp string)
+   Field names are case-sensitive and have no spaces.
+13. activeDateOp is an ISO 8601 UTC timestamp, e.g. "2026-12-10T05:00:00.001Z" (handle the "Z" and milliseconds; also accept it without milliseconds). Take its DATE in TIMEZONE and compare with today's date in the same timezone:
+   - PASS: today or any past date.
+   - FAIL: any future date.
+14. Other FAIL reasons:
+   - "facilityDetails missing or empty"
+   - "accessPoints missing or empty"
+   - "activeDateOp attribute missing"
+   - "activeDateOp is empty"
+   - "activeDateOp has invalid format: <value>"
+   - "Future date: activeDateOp is <date>, today is <today's date>"
+
+==================================================
+PART 4: COUNTS
+==================================================
+15. Count total rows, PASS rows and FAIL rows.
+
+==================================================
+PART 5: READ THE COUNT FROM THE DASHBOARD WEBSITE
+==================================================
+16. Call the dashboard page using the curl below (convert to requests; keep URL, headers and cookies exactly as given). The response is a full HTML page.
+
+   DASHBOARD CURL:
+   <PASTE YOUR DASHBOARD CURL COMMAND HERE>
+
+17. Parse the HTML with BeautifulSoup:
+   - Find the <h2> whose trimmed text is exactly "Store Status" (there may be several <h2> elements, so match by text).
+   - Take the first <div> right after that <h2>.
+   - Inside it, go to the SECOND nested <div> and find the element with class "live-value". If not found there, fall back to the first element with class "live-value" anywhere inside that div.
+   - Read its text, trim it, remove any commas and spaces, and convert it to an integer.
+18. Compare it with the PASS count:
+   - Equal: "MATCHING"
+   - Different: "NOT MATCHING - Refresh Dashboard"
+   - Could not read: "ERROR" with a clear message (HTTP error, looks like login page / cookies expired, heading not found, live-value not found, value is not a number).
+
+==================================================
+PART 6: CONSOLE OUTPUT ONLY (no output file)
+==================================================
+19. Do NOT create any output file and do not modify the input file.
+20. Do NOT print PASS rows. Print only a FAILED ROWS section, one line per failed row:
+    Store ID | Brand | activeDateOp (or empty) | Reason
+    If there are no failures, print "No failed rows".
+21. Finally print a SUMMARY block:
+    - Input file used
+    - Total Rows
+    - PASS Count
+    - FAIL Count
+    - Number of batches sent
+    - Total time taken
+    - Dashboard Store Status Value
+    - Dashboard Check (MATCHING / NOT MATCHING - Refresh Dashboard / ERROR)
+    - Dashboard Error Details (if any)
+    - Run Date/Time (in UTC)
+    Make "NOT MATCHING" and "ERROR" stand out (for example with lines of "!!!" around them).
+
+==================================================
+TECHNICAL
+==================================================
+- Use pandas + openpyxl to read Excel, requests for HTTP, concurrent.futures for parallel batches, BeautifulSoup (beautifulsoup4) for HTML, and datetime with zoneinfo.
+- Separate functions for: finding the input file, reading input, building batches, the batch GET call, parsing businessUnit.name, matching results to rows, extracting activeDateOp, date checking, counting, reading the dashboard, comparing, and printing output.
+- List the pip install command at the top of the script.
+- Do not hardcode tokens or cookies; keep them as they appear in the curl commands or in variables in the CONFIGURATION section.
