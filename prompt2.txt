@@ -1,0 +1,31 @@
+==================================================
+ADD-ON: TEMPORARY DEBUG FILE OUTPUT (removable)
+==================================================
+This add-on is TEMPORARY and only for debugging. It overrides rule 19 ("Do NOT create any output file") ONLY for the debug files described here. Everything else in the script stays exactly as specified above.
+
+A. Isolation (very important):
+   - Put ALL debug code in ONE clearly marked block, starting with the line
+     # ===== TEMP DEBUG START - delete this whole block when debugging is complete =====
+     and ending with the line
+     # ===== TEMP DEBUG END =====
+   - Inside that block: a small debug configuration section and one function write_debug_files(...).
+   - The main flow may call it with exactly ONE line, marked with the comment
+     # TEMP DEBUG - delete this line when debugging is complete
+   - Do NOT change or mix debug logic into any other function. Deleting the block and that one call line must leave the script working exactly as the original version.
+
+B. Debug configuration (inside the block):
+   - DEBUG_WRITE_FILES = True        # Set to False to turn off debug files without deleting code
+   - DEBUG_OUTPUT_FOLDER = ""        # Empty = same folder as the script
+
+C. Files to write (plain .txt, UTF-8, in DEBUG_OUTPUT_FOLDER), with a timestamp in the file name so old runs are not overwritten (e.g. failed_rows_2026-12-11_23-30-00.txt):
+   1. failed_rows_<timestamp>.txt
+      - First line: header "Store ID | Brand | activeDateOp | Reason"
+      - Then one line per FAILED row in the same format (empty activeDateOp if not available).
+      - At the end: a count of failed rows grouped by Reason (reason text -> count), sorted by count, highest first. For "Future date" and "invalid format" reasons, group by the reason type without the specific date/value.
+   2. passed_store_ids_<timestamp>.txt
+      - One PASS store ID per line, as "Store ID | Brand | activeDateOp", sorted by store ID.
+      - This is used to compare with the dashboard's PASS list to find the difference.
+   3. duplicates_<timestamp>.txt
+      - Store IDs that appear more than once in the input file (with their brands and how many times), or the line "No duplicate store IDs".
+
+D. After writing, print one line per file with its full path, e.g. "Debug file written: <path>". If writing fails, print a warning and continue; a debug-file error must never stop the script or change the PASS/FAIL results.
